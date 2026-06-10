@@ -1,0 +1,481 @@
+% !TeX program = xelatex
+\documentclass[UTF8,a4paper,12pt]{ctexart}
+
+\usepackage{geometry}
+\geometry{left=2.6cm,right=2.6cm,top=2.5cm,bottom=2.5cm}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{hyperref}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{setspace}
+\usepackage{indentfirst}
+\usepackage{fancyhdr}
+\usepackage{array}
+\usepackage{indentfirst}
+
+\AtBeginDocument{\zihao{-4}}
+\onehalfspacing
+
+\graphicspath{{./}}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0pt}
+\linespread{1.25}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    citecolor=black,
+    urlcolor=black
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[C]{基于深度学习的 MVDR 波束形成优化问题求解}
+\fancyfoot[C]{\thepage}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=single,
+    numbers=left,
+    numberstyle=\tiny,
+    keywordstyle=\color{blue},
+    commentstyle=\color{gray},
+    stringstyle=\color{red},
+    columns=flexible
+}
+
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    \vspace*{2.2cm}
+    {\zihao{1}\bfseries  \par}
+    \vspace{1.5cm}
+    {\zihao{2}\bfseries 基于深度学习的 MVDR 波束形成优化问题求解\par}
+    \vspace{1.0cm}
+    {\zihao{3}\bfseries ——以均匀线阵干扰抑制为例\par}
+    \vfill
+    \begin{tabular}{rl}
+        \zihao{4} 课程名称： & \zihao{4} \underline{\hspace{2em}工程最优化\hspace{2em}} \\
+        \zihao{4} 姓\hspace{2em}名： & \zihao{4} \underline{\hspace{3em}高欣怡\hspace{3em}} \\
+        \zihao{4} 学\hspace{2em}号： & \zihao{4} \underline{\hspace{2em}2025260801\hspace{2em}} \\
+        \zihao{4} 日\hspace{2em}期： & \zihao{4} \underline{\hspace{0.5em}\today\hspace{0.5em}} \\
+    \end{tabular}
+    \vfill
+\end{titlepage}
+
+\begin{abstract}
+波束形成是阵列信号处理中的典型优化问题，其核心是在保持目标方向信号无失真的同时抑制干扰和噪声。本文以均匀线阵为研究对象，首先建立窄带阵列接收信号模型，并将最小方差无失真响应（Minimum Variance Distortionless Response, MVDR）波束形成表示为带等式约束的二次优化问题。传统 MVDR 方法可以通过拉格朗日乘子法得到解析解，但在线求解过程中需要估计协方差矩阵并进行矩阵求逆。为引入深度学习求解思想，本文构造了由阵列协方差矩阵和角度信息到波束形成权值的监督学习映射，并利用深度神经网络近似 MVDR 优化解。为提高网络对波束特性的学习能力，本文在单纯权值均方误差的基础上进一步引入目标方向无失真约束、干扰方向抑制约束和波束图约束，形成面向优化目标的改进损失函数。仿真结果表明，改进后的 DNN 能够在目标方向保持单位响应，并在干扰方向形成明显抑制。在测试场景中，DNN 输出权值与 MVDR 权值之间的均方误差为 $1.258365\times10^{-3}$，目标方向响应为 $1.000000$，干扰方向响应达到 $-27.38\,\mathrm{dB}$。结果说明深度学习方法能够对 MVDR 波束形成优化解进行有效近似，但其零陷深度和旁瓣控制能力仍弱于传统解析优化解。
+
+\textbf{关键词：}工程最优化；MVDR 波束形成；深度学习；均匀线阵；干扰抑制；约束优化
+\end{abstract}
+
+\newpage
+\tableofcontents
+\newpage
+
+\section{引言}
+
+阵列波束形成是雷达、声呐、通信和水声探测系统中的重要信号处理方法。其基本思想是利用空间阵列对不同方向入射信号的相位差异进行加权合成，从而增强目标方向信号并抑制其他方向的干扰。对于水声探测、声呐成像和阵列接收系统而言，目标信号往往淹没在噪声和强干扰背景下，因此波束形成权值的设计直接影响系统的空间分辨能力和抗干扰性能。
+
+从工程最优化角度看，波束形成权值设计本质上是一个典型的优化问题。传统延时求和波束形成方法结构简单，但抑制干扰能力有限。相比之下，MVDR 波束形成通过最小化阵列输出功率，同时约束目标方向响应不失真，可以在干扰方向形成零陷，因而具有更强的自适应干扰抑制能力。MVDR 的优化模型为带等式约束的二次型最小化问题，具有明确的目标函数、约束条件和解析解，因此非常适合作为工程最优化课程中“建模、转化、求解和说明”的研究对象。
+
+不过，传统 MVDR 方法也存在一定工程问题：当阵元数较多或环境快速变化时，需要频繁估计协方差矩阵并进行矩阵求逆，计算复杂度较高；同时，在实际系统中协方差矩阵可能病态，导致求解稳定性下降。近年来，深度学习方法在复杂非线性映射建模方面表现出较强能力，因此可以尝试用神经网络学习“阵列观测特征到最优波束形成权值”的映射关系。经过离线训练后，网络可以在在线阶段直接输出近似波束形成权值，从而避免重复求解优化问题。
+
+本文围绕“用深度学习方法解决工程优化问题”这一要求，选择 MVDR 波束形成权值优化作为研究对象，构建从传统约束优化模型到深度学习近似求解模型的完整流程。本文的主要工作包括：
+\begin{enumerate}[label=(\arabic*)]
+    \item 建立均匀线阵接收信号模型和阵列导向矢量模型；
+    \item 构建 MVDR 波束形成的约束优化问题，并推导其解析解；
+    \item 将 MVDR 权值求解问题转化为深度神经网络监督学习问题；
+    \item 在损失函数中引入权值误差、波束图误差、目标方向约束和干扰方向抑制约束；
+    \item 通过仿真实验比较传统 MVDR 与 DNN 近似方法的波束图性能。
+\end{enumerate}
+
+\section{阵列信号模型}
+
+\subsection{均匀线阵模型}
+
+本文采用均匀线阵（Uniform Linear Array, ULA）作为仿真对象。设阵列包含 $M$ 个阵元，阵元间距为 $d$，并以信号波长 $\lambda$ 进行归一化。本文设置
+\begin{equation}
+    M=8,\qquad d=0.5\lambda .
+\end{equation}
+
+对于入射角为 $\theta$ 的窄带远场平面波，均匀线阵的导向矢量可表示为
+\begin{equation}
+    \bm a(\theta)=
+    \begin{bmatrix}
+    1 & e^{-j2\pi d\sin\theta} & \cdots & e^{-j2\pi d(M-1)\sin\theta}
+    \end{bmatrix}^{T} .
+    \label{eq:steering}
+\end{equation}
+式中，$\theta$ 为相对于阵列法线方向的入射角，$j$ 为虚数单位。
+
+假设阵列接收到一个目标信号和一个干扰信号，则第 $t$ 个快拍时刻的阵列接收向量可以写为
+\begin{equation}
+    \bm x(t)=\bm a(\theta_0)s_0(t)+\bm a(\theta_i)s_i(t)+\bm n(t),
+    \label{eq:signal_model}
+\end{equation}
+其中，$\theta_0$ 为目标方向，$\theta_i$ 为干扰方向，$s_0(t)$ 为目标信号，$s_i(t)$ 为干扰信号，$\bm n(t)$ 为阵列噪声。
+
+\subsection{协方差矩阵}
+
+阵列接收数据的协方差矩阵定义为
+\begin{equation}
+    \bm R=E\{\bm x(t)\bm x^{H}(t)\},
+\end{equation}
+其中 $(\cdot)^H$ 表示共轭转置。若目标信号、干扰信号和噪声相互独立，则理论协方差矩阵可以表示为
+\begin{equation}
+    \bm R=\sigma_s^2\bm a(\theta_0)\bm a^{H}(\theta_0)
+    +\sigma_i^2\bm a(\theta_i)\bm a^{H}(\theta_i)
+    +\sigma_n^2\bm I,
+    \label{eq:R}
+\end{equation}
+其中，$\sigma_s^2$、$\sigma_i^2$ 和 $\sigma_n^2$ 分别表示目标信号功率、干扰功率和噪声功率，$\bm I$ 为单位矩阵。
+
+在仿真实验中，通过随机生成不同的目标方向、干扰方向、信噪比和干扰噪声比，构造不同场景下的协方差矩阵，并利用 MVDR 解析解产生训练标签。
+
+\section{MVDR 波束形成优化建模与传统求解}
+
+\subsection{波束形成输出}
+
+设波束形成权值向量为 $\bm w\in\mathbb{C}^{M\times1}$，则阵列输出为
+\begin{equation}
+    y(t)=\bm w^{H}\bm x(t).
+\end{equation}
+
+对于方向 $\theta$ 的单位幅度平面波，波束形成器的空间响应为
+\begin{equation}
+    B(\theta)=\bm w^{H}\bm a(\theta).
+\end{equation}
+通常使用归一化幅度响应的分贝形式绘制波束图：
+\begin{equation}
+    P(\theta)=20\log_{10}\left(\frac{|\bm w^{H}\bm a(\theta)|}
+    {\max_{\theta}|\bm w^{H}\bm a(\theta)|}\right).
+\end{equation}
+
+\subsection{MVDR 优化模型}
+
+MVDR 波束形成的基本思想是在保证目标方向无失真的条件下，使阵列输出功率最小。阵列输出功率为
+\begin{equation}
+    E\{|y(t)|^2\}=E\{\bm w^{H}\bm x(t)\bm x^{H}(t)\bm w\}=\bm w^{H}\bm R\bm w.
+\end{equation}
+因此，MVDR 可以建模为如下约束优化问题：
+\begin{equation}
+\begin{aligned}
+    \min_{\bm w}\quad & \bm w^{H}\bm R\bm w,\\
+    \text{s.t.}\quad & \bm w^{H}\bm a(\theta_0)=1.
+\end{aligned}
+\label{eq:mvdr_opt}
+\end{equation}
+其中，目标函数 $\bm w^{H}\bm R\bm w$ 表示阵列输出功率，约束 $\bm w^{H}\bm a(\theta_0)=1$ 表示目标方向无失真响应。该模型是典型的带等式约束二次规划问题。
+
+\subsection{拉格朗日乘子法求解}
+
+为求解式 \eqref{eq:mvdr_opt}，构造拉格朗日函数
+\begin{equation}
+    L(\bm w,\lambda)=\bm w^{H}\bm R\bm w+
+    \lambda\left(\bm w^{H}\bm a(\theta_0)-1\right).
+\end{equation}
+对 $\bm w$ 求导并令其为零，可得到
+\begin{equation}
+    \bm R\bm w=\mu\bm a(\theta_0),
+\end{equation}
+其中 $\mu$ 为与拉格朗日乘子有关的常数。进一步有
+\begin{equation}
+    \bm w=\mu\bm R^{-1}\bm a(\theta_0).
+\end{equation}
+将约束条件 $\bm w^{H}\bm a(\theta_0)=1$ 代入，可得到 MVDR 的解析解：
+\begin{equation}
+    \bm w_{\mathrm{MVDR}}=
+    \frac{\bm R^{-1}\bm a(\theta_0)}
+    {\bm a^{H}(\theta_0)\bm R^{-1}\bm a(\theta_0)} .
+    \label{eq:mvdr_solution}
+\end{equation}
+
+式 \eqref{eq:mvdr_solution} 表明，传统 MVDR 方法的求解核心是矩阵求逆或线性方程组求解。该方法具有严格的优化理论基础，但在实时系统中可能面临计算负担较大、矩阵病态和环境变化导致反复求解等问题。因此，本文进一步引入深度学习方法对该优化解映射进行近似。
+
+\section{基于深度学习的优化问题转化}
+
+\subsection{从解析求解到监督学习映射}
+
+传统 MVDR 方法可以看作如下映射：
+\begin{equation}
+    (\bm R,\theta_0)\mapsto \bm w_{\mathrm{MVDR}}.
+\end{equation}
+若进一步将干扰方向信息加入网络输入，则可构造更有利于干扰抑制的学习映射：
+\begin{equation}
+    (\bm R,\theta_0,\theta_i)\mapsto \bm w_{\mathrm{DNN}}.
+\end{equation}
+本文使用深度神经网络 $f_{\Theta}(\cdot)$ 近似传统 MVDR 优化解，即
+\begin{equation}
+    \bm w_{\mathrm{DNN}}=f_{\Theta}(\bm R,\theta_0,\theta_i),
+\end{equation}
+其中 $\Theta$ 表示网络参数。网络训练的目标不是直接取代优化模型，而是通过大量仿真样本学习优化问题的最优解结构。
+
+由于神经网络通常处理实数输入输出，而协方差矩阵和权值均为复数，本文将复数矩阵拆分为实部和虚部：
+\begin{equation}
+    \bm x_{\mathrm{in}}=\left[\mathrm{vec}(\mathrm{Re}\{\bm R\}),
+    \mathrm{vec}(\mathrm{Im}\{\bm R\}),\theta_0/90,\theta_i/90\right].
+\end{equation}
+网络输出为权值向量实部和虚部的拼接：
+\begin{equation}
+    \bm y_{\mathrm{out}}=\left[\mathrm{Re}\{\bm w\}^{T},\mathrm{Im}\{\bm w\}^{T}\right]^{T}.
+\end{equation}
+
+\subsection{网络结构}
+
+本文采用全连接深度神经网络完成非线性映射学习。输入维度为
+\begin{equation}
+    2M^2+2,
+\end{equation}
+其中 $2M^2$ 对应协方差矩阵实部和虚部，额外两个维度对应目标方向和干扰方向。输出维度为
+\begin{equation}
+    2M,
+\end{equation}
+对应复权值的实部和虚部。网络结构由多层线性层和 ReLU 激活函数组成。与卷积网络相比，全连接网络结构简单，便于说明优化问题向神经网络近似求解问题的转化过程。
+
+\subsection{约束归一化}
+
+MVDR 的关键约束为目标方向无失真响应：
+\begin{equation}
+    \bm w^{H}\bm a(\theta_0)=1.
+\end{equation}
+如果仅使用神经网络输出权值，则网络可能无法严格满足该约束。因此，本文对 DNN 输出权值进行归一化处理：
+\begin{equation}
+    \widetilde{\bm w}_{\mathrm{DNN}}=\frac{\bm w_{\mathrm{DNN}}}
+    {\left(\bm w_{\mathrm{DNN}}^{H}\bm a(\theta_0)\right)^{*}},
+\end{equation}
+从而使归一化后的权值满足
+\begin{equation}
+    \widetilde{\bm w}_{\mathrm{DNN}}^{H}\bm a(\theta_0)\approx1.
+\end{equation}
+该步骤将传统优化中的等式约束显式嵌入深度学习求解过程，有助于提高网络输出的物理合理性。
+
+\subsection{损失函数设计}
+
+最直接的训练方法是使 DNN 输出权值接近 MVDR 权值：
+\begin{equation}
+    \mathcal{L}_{w}=\left\|\bm w_{\mathrm{DNN}}-\bm w_{\mathrm{MVDR}}\right\|_2^2.
+\end{equation}
+但是，波束形成真正关心的是空间响应，而不仅仅是权值本身。因此本文进一步引入波束图损失：
+\begin{equation}
+    \mathcal{L}_{p}=\frac{1}{K}\sum_{k=1}^{K}
+    \left(
+    \left|\bm w_{\mathrm{DNN}}^{H}\bm a(\theta_k)\right|-
+    \left|\bm w_{\mathrm{MVDR}}^{H}\bm a(\theta_k)\right|
+    \right)^2,
+\end{equation}
+其中 $\{\theta_k\}_{k=1}^{K}$ 为角度采样网格。
+
+同时，为突出 MVDR 的工程目标，加入目标方向约束损失和干扰方向抑制损失：
+\begin{equation}
+    \mathcal{L}_{t}=\left|\bm w_{\mathrm{DNN}}^{H}\bm a(\theta_0)-1\right|^2,
+\end{equation}
+\begin{equation}
+    \mathcal{L}_{i}=\left|\bm w_{\mathrm{DNN}}^{H}\bm a(\theta_i)\right|^2.
+\end{equation}
+最终损失函数为
+\begin{equation}
+    \mathcal{L}=\alpha\mathcal{L}_{w}+\beta\mathcal{L}_{p}
+    +\gamma\mathcal{L}_{t}+\eta\mathcal{L}_{i}.
+\end{equation}
+其中，$\alpha$、$\beta$、$\gamma$ 和 $\eta$ 为损失权重。通过增大干扰方向抑制损失的权重，网络能够更重视干扰方向零陷的形成。
+
+\section{仿真实验设计}
+
+\subsection{实验参数}
+
+本文使用 Python 和 PyTorch 进行仿真实验。实验采用 $M=8$ 的均匀线阵，阵元间距为半波长。训练数据由程序自动生成，不需要外部真实数据集。每个训练样本随机生成目标方向、干扰方向、信噪比和干扰噪声比，并由式 \eqref{eq:R} 计算协方差矩阵，再由式 \eqref{eq:mvdr_solution} 计算 MVDR 权值作为监督学习标签。
+
+最终测试场景参数如表 \ref{tab:test_scenario} 所示。
+
+\begin{table}[H]
+\centering
+\caption{测试场景参数}
+\label{tab:test_scenario}
+\begin{tabular}{>{\centering\arraybackslash}p{0.45\textwidth}>{\centering\arraybackslash}p{0.45\textwidth}}
+\toprule
+参数 & 数值 \\
+\midrule
+阵元数 $M$ & 8 \\
+阵元间距 $d$ & $0.5\lambda$ \\
+目标方向 $\theta_0$ & $10^{\circ}$ \\
+干扰方向 $\theta_i$ & $-30^{\circ}$ \\
+信噪比 SNR & $10\,\mathrm{dB}$ \\
+干扰噪声比 INR & $25\,\mathrm{dB}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{评价指标}
+
+本文采用以下指标评价 DNN 对 MVDR 优化解的近似能力。
+
+\subsubsection{权值均方误差}
+
+权值均方误差定义为
+\begin{equation}
+    \mathrm{MSE}_{w}=\frac{1}{M}\left\|\bm w_{\mathrm{MVDR}}-\bm w_{\mathrm{DNN}}\right\|_2^2.
+\end{equation}
+该指标用于衡量 DNN 输出权值与 MVDR 权值之间的数值接近程度。
+
+\subsubsection{目标方向响应}
+
+目标方向响应定义为
+\begin{equation}
+    G_{t}=\left|\bm w^{H}\bm a(\theta_0)\right|.
+\end{equation}
+理想 MVDR 权值应满足 $G_t=1$。
+
+\subsubsection{干扰方向响应}
+
+干扰方向响应定义为
+\begin{equation}
+    G_i=\left|\bm w^{H}\bm a(\theta_i)\right|.
+\end{equation}
+其分贝形式为
+\begin{equation}
+    G_{i,\mathrm{dB}}=20\log_{10}(G_i).
+\end{equation}
+该值越小，说明干扰抑制能力越强。
+
+\subsubsection{波束图均方根误差}
+
+波束图均方根误差用于描述 DNN 波束图与 MVDR 波束图在整体角度范围内的差异：
+\begin{equation}
+    \mathrm{RMSE}_{p}=\sqrt{\frac{1}{K}\sum_{k=1}^{K}
+    \left(P_{\mathrm{MVDR}}(\theta_k)-P_{\mathrm{DNN}}(\theta_k)\right)^2}.
+\end{equation}
+
+\section{仿真结果与分析}
+
+\subsection{训练收敛性分析}
+
+图 \ref{fig:loss} 给出了训练损失和测试损失随迭代轮数变化的曲线。可以看到，在训练初期损失存在一定波动，这是由于随机生成样本中目标角度、干扰角度和信干噪比变化较大，部分样本对应的零陷约束较难拟合。随着训练轮数增加，训练损失和测试损失整体快速下降，并在后期趋近于较小值。这说明改进后的 DNN 可以有效学习由协方差矩阵和角度信息到波束形成权值的非线性映射，且训练集与测试集损失变化趋势基本一致，没有出现明显的过拟合现象。
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{loss_curve_improved.png}
+    \caption{DNN-Improved 训练损失与测试损失曲线}
+    \label{fig:loss}
+\end{figure}
+
+\subsection{MVDR 波束图分析}
+
+图 \ref{fig:mvdr} 为传统 MVDR 方法得到的波束图。可以看到，MVDR 在目标方向 $10^{\circ}$ 附近形成主瓣，保证目标信号无失真通过；同时在干扰方向 $-30^{\circ}$ 附近形成明显零陷，从而有效抑制强干扰。该结果符合 MVDR 优化模型的理论预期，即在满足目标方向单位响应约束的同时最小化阵列输出功率。
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{mvdr_beam_pattern_improved.png}
+    \caption{传统 MVDR 波束图}
+    \label{fig:mvdr}
+\end{figure}
+
+\subsection{DNN-Improved 波束图分析}
+
+图 \ref{fig:dnn} 为改进 DNN 方法得到的波束图。可以看到，DNN 在目标方向 $10^{\circ}$ 附近形成了明显主瓣，主瓣峰值接近 $0\,\mathrm{dB}$，说明目标方向无失真约束得到了较好保持。同时，在干扰方向 $-30^{\circ}$ 附近，DNN 波束图出现明显下凹，说明网络已经学习到对干扰方向进行抑制的能力。
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{dnn_beam_pattern_improved.png}
+    \caption{DNN-Improved 波束图}
+    \label{fig:dnn}
+\end{figure}
+
+\subsection{MVDR 与 DNN-Improved 对比分析}
+
+图 \ref{fig:comparison} 给出了传统 MVDR 与 DNN-Improved 方法的波束图对比。可以看到，两种方法在目标方向附近的主瓣位置基本一致，DNN-Improved 能够较好保持目标方向增益。在干扰方向附近，DNN-Improved 也形成了明显抑制，但其零陷深度不如传统 MVDR。MVDR 是通过解析解精确求得的优化结果，因此在干扰方向能够形成更深零陷；而 DNN 是通过有限训练样本和有限网络容量学习得到的近似解，其旁瓣形状和零陷深度与 MVDR 仍存在差异。
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{beam_pattern_comparison_improved.png}
+    \caption{MVDR 与 DNN-Improved 波束图对比}
+    \label{fig:comparison}
+\end{figure}
+
+根据测试结果，DNN-Improved 输出权值与 MVDR 权值的均方误差为
+\begin{equation}
+    \mathrm{MSE}_{w}=1.258365\times10^{-3}.
+\end{equation}
+目标方向响应为
+\begin{equation}
+    G_t=1.000000,
+\end{equation}
+说明改进方法能够满足目标方向无失真约束。干扰方向响应为
+\begin{equation}
+    G_{i,\mathrm{DNN}}=4.273794\times10^{-2},
+\end{equation}
+对应分贝值为
+\begin{equation}
+    G_{i,\mathrm{DNN,dB}}=-27.38\,\mathrm{dB}.
+\end{equation}
+相比之下，传统 MVDR 的干扰方向响应为
+\begin{equation}
+    G_{i,\mathrm{MVDR}}=2.007923\times10^{-4},
+\end{equation}
+对应分贝值为
+\begin{equation}
+    G_{i,\mathrm{MVDR,dB}}=-73.95\,\mathrm{dB}.
+\end{equation}
+两种方法的波束图均方根误差为
+\begin{equation}
+    \mathrm{RMSE}_{p}=8.373741.
+\end{equation}
+
+\begin{table}[H]
+\centering
+\caption{MVDR 与 DNN-Improved 测试指标对比}
+\label{tab:results}
+\begin{tabular}{>{\centering\arraybackslash}p{0.3\textwidth}>{\centering\arraybackslash}p{0.3\textwidth}>{\centering\arraybackslash}p{0.3\textwidth}}
+\toprule
+评价指标 & MVDR & DNN-Improved \\
+\midrule
+目标方向响应 & $1.000000$ & $1.000000$ \\
+干扰方向线性响应 & $2.007923\times10^{-4}$ & $4.273794\times10^{-2}$ \\
+干扰方向响应/dB & $-73.95$ & $-27.38$ \\
+权值 MSE & -- & $1.258365\times10^{-3}$ \\
+波束图 RMSE & -- & $8.373741$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+从表 \ref{tab:results} 可以看出，DNN-Improved 方法已经能够较好地学习 MVDR 权值映射，并在目标方向严格保持单位响应。干扰抑制方面，DNN-Improved 的 $-27.38\,\mathrm{dB}$ 已经说明其具备明显干扰压制能力。虽然该结果与 MVDR 的 $-73.95\,\mathrm{dB}$ 仍有差距，但对于基于简单全连接网络的近似求解方法而言，该结果能够说明深度学习方法在波束形成优化求解中的可行性。
+
+\subsection{结果讨论}
+
+本实验结果体现了深度学习求解工程优化问题的基本特点。一方面，DNN 不需要在测试阶段显式执行矩阵求逆，而是通过前向传播直接给出近似权值，因此具有潜在的实时计算优势。另一方面，DNN 的性能高度依赖训练数据分布、网络结构和损失函数设计。若仅采用权值均方误差作为损失函数，可能出现权值误差较小但波束图性能不佳的情况。因此，本文引入波束图损失和干扰方向抑制损失，使神经网络的训练目标更接近波束形成实际优化目标。
+
+需要指出的是，DNN-Improved 并没有完全达到 MVDR 解析解的性能，特别是在深零陷形成和旁瓣控制方面仍有差距。这说明传统优化方法仍然具有明确的理论优势，而深度学习方法更适合作为一种快速近似求解工具。后续可以考虑使用复值神经网络、深度展开网络、加入更多干扰场景和多目标方向训练样本，进一步提高 DNN 对 MVDR 优化解的逼近精度。
+
+\section{结论}
+
+本文针对工程最优化课程大作业要求，研究了基于深度学习的 MVDR 波束形成优化问题求解方法。首先建立了均匀线阵接收信号模型，并将 MVDR 波束形成表示为带等式约束的二次优化问题；随后通过拉格朗日乘子法推导了传统 MVDR 解析解；在此基础上，将 MVDR 权值求解过程转化为深度神经网络监督学习问题，构造了从协方差矩阵和角度信息到波束形成权值的非线性映射。
+
+为提高 DNN 对优化目标的表达能力，本文在损失函数中引入权值损失、波束图损失、目标方向无失真约束和干扰方向抑制约束。仿真结果表明，改进后的 DNN 能够在目标方向保持单位响应，在干扰方向形成明显抑制。在测试场景中，DNN-Improved 的权值均方误差为 $1.258365\times10^{-3}$，干扰方向响应为 $-27.38\,\mathrm{dB}$。该结果说明深度学习方法能够有效近似 MVDR 优化解，并具备解决工程优化问题的可行性。
+
+同时，实验也表明 DNN 的零陷深度和旁瓣控制能力仍弱于传统 MVDR 解析解。因此，本文方法更适合理解为一种对传统优化解的快速近似方法，而不是完全替代传统优化方法。未来可以进一步从网络结构、复值建模、损失函数和训练样本覆盖范围等方面改进，以提升深度学习方法在阵列波束形成优化中的实际应用性能。
+
+\newpage
+\addcontentsline{toc}{section}{参考文献}
+\begin{thebibliography}{99}
+\bibitem{van_trees}
+Van Trees H L. \textit{Optimum Array Processing}. New York: Wiley, 2002.
+\bibitem{haykin}
+Haykin S. \textit{Adaptive Filter Theory}. 5th ed. Pearson, 2014.
+\bibitem{capon}
+Capon J. High-resolution frequency-wavenumber spectrum analysis. \textit{Proceedings of the IEEE}, 1969, 57(8): 1408-1418.
+\bibitem{goodfellow}
+Goodfellow I, Bengio Y, Courville A. \textit{Deep Learning}. MIT Press, 2016.
+\bibitem{boyd}
+Boyd S, Vandenberghe L. \textit{Convex Optimization}. Cambridge University Press, 2004.
+\end{thebibliography}
+
+\end{document}

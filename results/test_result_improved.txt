@@ -1,0 +1,18 @@
+Test scenario:
+Target direction: 10 degree
+Interference direction: -30 degree
+SNR: 10 dB
+INR: 25 dB
+
+Weight MSE between MVDR and DNN-Improved: 1.258365e-03
+
+MVDR target response: 1.000000e+00
+DNN target response: 1.000000e+00
+
+MVDR interference response: 2.007923e-04
+DNN interference response: 4.273794e-02
+
+MVDR interference response: -73.95 dB
+DNN interference response: -27.38 dB
+
+Beam pattern RMSE: 8.373741e+00
